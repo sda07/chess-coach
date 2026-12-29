@@ -31,7 +31,7 @@ function AboutModal({
     load();
   }, []);
   return (
-    <Modal centered opened={opened} onClose={() => setOpened(false)} title="En Croissant">
+    <Modal centered opened={opened} onClose={() => setOpened(false)} title="Chess Coach">
       <Text>Version: {info?.version}</Text>
       <Text>Tauri version: {info?.tauri}</Text>
       <Text>
@@ -40,6 +40,7 @@ function AboutModal({
 
       <br />
 
+      <Text>Based on En Croissant by Francisco Salgueiro. GPL-3.0.</Text>
       <Anchor
         href="https://www.encroissant.org"
         onClick={(e) => {

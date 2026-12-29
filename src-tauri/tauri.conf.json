@@ -23,8 +23,8 @@
         "bundleMediaFramework": true
       }
     },
-    "publisher": "Francisco Salgueiro",
-    "shortDescription": "Ultimate Chess Toolkit",
+    "publisher": "Chess Coach (based on En Croissant)",
+    "shortDescription": "Replay the winning positions you let slip",
     "longDescription": "",
     "macOS": {
       "entitlements": "Entitlements.plist",
@@ -38,8 +38,7 @@
       "../aixchess.duckdb_extension": "aixchess.duckdb_extension",
       "resources/vision/": "vision/"
     },
-    "targets": "all",
-    "createUpdaterArtifacts": "v1Compatible"
+    "targets": "all"
   },
   "build": {
     "beforeDevCommand": "pnpm prepare:aix-extension && pnpm start-vite",
@@ -47,14 +46,15 @@
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420"
   },
-  "productName": "en-croissant",
-  "mainBinaryName": "en-croissant",
-  "identifier": "org.encroissant.app",
+  "productName": "Chess Coach",
+  "version": "1.0.0",
+  "mainBinaryName": "chess-coach",
+  "identifier": "io.github.sda07.chesscoach",
   "plugins": {
     "deep-link": {
       "desktop": {
         "schemes": [
-          "encroissant"
+          "chesscoach"
         ]
       }
     },
@@ -66,19 +66,13 @@
           "takesValue": true
         }
       ]
-    },
-    "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdGOTBFNjg2MzFGM0RDODUKUldTRjNQTXhodWFRZjc2MTNVeXRONGJkRjdGUXlCeW1MSlZESUczT0U4eE5hKzBmY3M2S0U2L0oK",
-      "endpoints": [
-        "https://www.encroissant.org/updates"
-      ]
     }
   },
   "app": {
     "withGlobalTauri": false,
     "windows": [
       {
-        "title": "En Croissant",
+        "title": "Chess Coach",
         "visible": false,
         "decorations": true
       }

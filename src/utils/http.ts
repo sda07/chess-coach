@@ -1,16 +1,15 @@
 import { getVersion } from "@tauri-apps/api/app";
 
-const APP_NAME = "EnCroissant";
-const APP_REPO = "https://github.com/franciscoBSalgueiro/en-croissant";
+const APP_NAME = "ChessCoach";
 
 let userAgent = APP_NAME;
 
 export async function initUserAgent(): Promise<void> {
     try {
         const version = await getVersion();
-        userAgent = `${APP_NAME}/${version} (${APP_REPO})`;
+        userAgent = `${APP_NAME}/${version}`;
     } catch {
-        userAgent = `${APP_NAME} (${APP_REPO})`;
+        userAgent = APP_NAME;
     }
 }
 

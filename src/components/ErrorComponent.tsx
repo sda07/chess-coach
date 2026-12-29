@@ -3,8 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Trans, useTranslation } from "react-i18next";
 
-const GITHUB_ISSUE_URL =
-  "https://github.com/franciscoBSalgueiro/en-croissant/issues/new?assignees=&labels=bug&projects=&template=bug.yml";
+const GITHUB_ISSUE_URL = "https://github.com/sda07/chess-coach/issues/new";
 const DISCORD_INVITE_URL = "https://discord.com/invite/tdYzfDbSSW";
 
 function formatDetail(detail: unknown): string {
