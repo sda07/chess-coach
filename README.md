@@ -2,7 +2,7 @@
 
 En Croissant with one extra page. The coach fetches your finished rapid games from chess.com, finds winning positions you let slip, and makes you replay them against Stockfish until you win.
 
-- **Install:** download the `.exe` from [Releases](https://github.com/sda07/chess-coach/releases). Windows warns about an unknown publisher because the app is unsigned.
+- **Install:** open the latest green run of [Windows installer](https://github.com/sda07/chess-coach/actions/workflows/windows.yml), sign in to GitHub, and download `chess-coach-windows`. Windows warns about an unknown publisher because the app is unsigned.
 - **Your data:** games and progress stay on your PC, in `%APPDATA%\io.github.sda07.chesscoach\coach.json`.
 - **Beside En Croissant:** the coach has its own name and folders, so both can be installed. It has no automatic updates and no usage tracking.
 - **Code:** the coach lives in `src/components/coach`.
