@@ -14,13 +14,13 @@ function CoachBoard({
   fen,
   orientation,
   lastMove,
-  arrow,
+  arrows = [],
   onMove,
 }: {
   fen: string;
   orientation: Color;
   lastMove?: string;
-  arrow?: string;
+  arrows?: { move: string; brush: "red" | "green" }[];
   /** Leave out to lock the board. */
   onMove?: (uci: string) => void;
 }) {
@@ -32,12 +32,11 @@ function CoachBoard({
   const [pos] = positionFromFen(fen);
   const turn = pos?.turn ?? "white";
   const squares = (uci: string) => chessgroundMove(parseUci(uci)!);
-  const [from, to] = arrow ? squares(arrow) : [];
 
   return (
     <Box
       className={classes.chessboard}
-      style={{ flex: "none", width: "min(100vh - 5rem, 100vw - 27rem)" }}
+      style={{ flex: "none", width: "min(100vh - 5rem, 100vw - 30rem)" }}
     >
       <PromotionModal
         pendingMove={pendingMove}
@@ -58,7 +57,10 @@ function CoachBoard({
         drawable={{
           enabled: true,
           visible: true,
-          autoShapes: from ? [{ orig: from, dest: to, brush: "red" }] : [],
+          autoShapes: arrows.map(({ move, brush }) => {
+            const [orig, dest] = squares(move);
+            return { orig, dest, brush };
+          }),
         }}
         movable={{
           free: false,

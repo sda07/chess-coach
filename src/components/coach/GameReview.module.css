@@ -1,0 +1,25 @@
+.panel {
+  flex: none;
+  width: 23rem;
+}
+
+.moment {
+  display: flex;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--mantine-radius-sm);
+}
+
+.moment:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.moment[data-active] {
+  background: var(--mantine-primary-color-light);
+}
+
+.moment:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: -2px;
+}

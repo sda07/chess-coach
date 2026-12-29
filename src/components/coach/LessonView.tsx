@@ -4,6 +4,8 @@ import dayjs from "dayjs";
 import { useState } from "react";
 import CoachBoard from "./CoachBoard";
 import { judge } from "./engine";
+import { explainMove, praiseMove } from "./explain";
+import { ExplanationText } from "./ExplanationText";
 import {
   finishedScore,
   isFinished,
@@ -107,10 +109,14 @@ function LessonView({
         fen={boardFen}
         orientation={color}
         lastMove={lastPlayed?.uci ?? start?.move ?? (step === "move" ? undefined : choice!)}
-        arrow={step === "answer" ? verdict?.replies[0] : undefined}
+        arrows={
+          step === "answer" && verdict?.replies[0]
+            ? [{ move: verdict.replies[0], brush: "red" }]
+            : []
+        }
         onMove={onMove}
       />
-      <Stack w="20rem" gap="md" style={{ flex: "none" }}>
+      <Stack w="23rem" gap="md" style={{ flex: "none" }}>
         <Text size="sm" c="dimmed">
           From your game on {dayjs(lesson.gameDate).format("D MMMM")}
         </Text>
@@ -118,7 +124,10 @@ function LessonView({
         {step === "move" && (
           <>
             <Title order={2}>Choose your move</Title>
-            <Text>You are {name} and winning. Keep it that way.</Text>
+            <Text>
+              You are {name} and winning. In the real game your next move let the lead slip. Find
+              one that keeps it.
+            </Text>
           </>
         )}
 
@@ -186,6 +195,11 @@ function LessonView({
   );
 }
 
+/** Lessons have no move history, so the move number stands in for the phase. */
+function explain(fen: string, move: string, { evals: [before, after] }: Verdict) {
+  return explainMove(fen, move, before, after, Number(fen.split(" ")[5]) <= 10);
+}
+
 function Answer({
   fen,
   choice,
@@ -196,30 +210,41 @@ function Answer({
 }: Check & { fen: string; choice: string; guess: string | null; played: string }) {
   const after = playMove(fen, choice);
   const change = ({ before, after }: Verdict) => `${pawns(before)} to ${pawns(after)}`;
-  const punish = inGame.replies[0];
+  const wrong = verdict.holds ? null : explain(fen, choice, verdict);
+  const real = choice === played ? null : explain(fen, played, inGame);
+  const praise =
+    choice === verdict.best ? praiseMove(fen, verdict.evals[0].line, verdict.before >= 200) : null;
   return (
     <>
       <Title order={2}>
         {sanOf(fen, choice)} {verdict.holds ? "holds" : "lets it slip"}
       </Title>
-      <Text>
-        {verdict.holds
-          ? `You stay ahead: ${pawns(verdict.after)}.`
-          : `Your lead goes from ${change(verdict)}. ${sanOf(fen, verdict.best)} was the move.`}
-      </Text>
+      {verdict.holds ? (
+        <Text>
+          You stay ahead: {pawns(verdict.after)}. {praise}
+        </Text>
+      ) : (
+        <Text>
+          Your lead goes from {change(verdict)}.
+          {choice === played && " It is what you played in the real game."}
+        </Text>
+      )}
+      {wrong && <ExplanationText {...wrong} />}
       {guess && verdict.replies.length > 0 && (
         <Text>
           {verdict.replies.includes(guess)
-            ? `You saw the danger: ${sanOf(after, guess)}.`
-            : `The reply to watch for was ${sanOf(after, verdict.replies[0])}, not ${sanOf(after, guess)}.`}
+            ? `You found your opponent’s best reply, ${sanOf(after, guess)}.`
+            : `Your opponent’s best reply is ${sanOf(after, verdict.replies[0])}, not ${sanOf(after, guess)}.`}
         </Text>
       )}
-      <Text>
-        {choice === played
-          ? "You played the same move in the real game."
-          : `In the real game you played ${sanOf(fen, played)} (${change(inGame)}).`}
-        {choice !== played && punish && ` It allows ${sanOf(playMove(fen, played), punish)}.`}
-      </Text>
+      {real && (
+        <>
+          <Text fw={600}>
+            In the real game you played {sanOf(fen, played)} ({change(inGame)})
+          </Text>
+          <ExplanationText {...real} />
+        </>
+      )}
     </>
   );
 }

@@ -1,9 +1,11 @@
 # Chess Coach
 
-En Croissant with one extra page. The coach fetches your finished rapid games from chess.com, finds winning positions you let slip, and makes you replay them against Stockfish until you win.
+En Croissant with one extra page. The coach fetches your finished rapid and blitz games from chess.com, and Stockfish checks every move. You get accuracy scores, the key moments of each game, and a plain-English reason for each mistake. The Progress tab shows your accuracy by phase, time control and opening. Winning positions you let slip become lessons that you replay against Stockfish until you win.
+
+The explanations are written by the app from the board and Stockfish’s lines. They work offline and use no AI service.
 
 - **Install:** open the latest green run of [Windows installer](https://github.com/sda07/chess-coach/actions/workflows/windows.yml), sign in to GitHub, and download `chess-coach-windows`. Windows warns about an unknown publisher because the app is unsigned.
-- **Your data:** games and progress stay on your PC, in `%APPDATA%\io.github.sda07.chesscoach\coach.json`.
+- **Your data:** games and progress stay on your PC, in `%APPDATA%\io.github.sda07.chesscoach`.
 - **Beside En Croissant:** the coach has its own name and folders, so both can be installed. It has no automatic updates and no usage tracking.
 - **Code:** the coach lives in `src/components/coach`.
 

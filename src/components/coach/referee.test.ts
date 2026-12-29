@@ -1,7 +1,16 @@
 import { expect, test } from "vitest";
+import type { Verdict } from "./lessons";
 import { PlayOutReferee } from "./referee";
 
-const verdict = (after: number) => ({ before: 500, after, best: "a2a3", holds: true, replies: [] });
+const none = { cp: 0, mate: null, line: [] };
+const verdict = (after: number): Verdict => ({
+    before: 500,
+    after,
+    best: "a2a3",
+    holds: true,
+    replies: [],
+    evals: [none, none],
+});
 
 test("dropping below one pawn ahead fails", () => {
     const referee = new PlayOutReferee();

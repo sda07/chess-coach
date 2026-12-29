@@ -5,7 +5,7 @@ import { error as logError } from "@tauri-apps/plugin-log";
 import dayjs from "dayjs";
 import { create } from "zustand";
 import { apiHeaders } from "@/utils/http";
-import { analyse, judge } from "./engine";
+import { judge } from "./engine";
 import {
     addGame,
     type ChesscomGame,
@@ -18,11 +18,14 @@ import {
     newLesson,
     parseGame,
     recordResult,
-    scorePositions,
     wasAhead,
 } from "./lessons";
+import { buildReport, type Review } from "./report";
+import { deepen, readReview, reviewGame, saveReview } from "./reviews";
 
-const GAMES_TO_SCAN = 100;
+/** Lessons come from rapid only. Blitz adds to the numbers on the Progress page. */
+const GAMES_TO_SCAN = { rapid: 100, blitz: 50 };
+type TimeClass = keyof typeof GAMES_TO_SCAN;
 const API = "https://api.chess.com/pub/player";
 
 export type Problem = "file" | "save" | "player" | "offline" | "engine";
@@ -37,6 +40,12 @@ type CoachState = {
     setOpponentElo: (elo: number) => void;
     finishLesson: (id: string, won: boolean) => void;
     findLessons: (engine: string) => Promise<void>;
+    /** The saved review of a game, looked at for longer the first time it is opened. */
+    openReview: (
+        url: string,
+        engine: string,
+        onProgress: (done: number, total: number) => void,
+    ) => Promise<Review>;
 };
 
 export function today() {
@@ -62,31 +71,33 @@ async function getArchives(username: string): Promise<string[]> {
 }
 
 /** chess.com lists a game here only once it is over. */
-async function getRapidGames(username: string): Promise<ChesscomGame[]> {
-    const games: ChesscomGame[] = [];
+async function getGames(username: string): Promise<ChesscomGame[]> {
+    const games: Record<TimeClass, ChesscomGame[]> = { rapid: [], blitz: [] };
+    const classes = Object.keys(games) as TimeClass[];
     for (const month of (await getArchives(username)).reverse()) {
         const { games: raw } = await getJson(month);
         for (const entry of raw.reverse()) {
             const game = chesscomGameSchema.safeParse(entry);
-            if (game.success && game.data.time_class === "rapid" && game.data.rules === "chess") {
-                games.push(game.data);
-            }
+            if (!game.success || game.data.rules !== "chess") continue;
+            const kind = classes.find((c) => c === game.data.time_class);
+            if (kind && games[kind].length < GAMES_TO_SCAN[kind]) games[kind].push(game.data);
         }
-        if (games.length >= GAMES_TO_SCAN) break;
+        if (games.rapid.length >= GAMES_TO_SCAN.rapid) break;
     }
-    return games.slice(0, GAMES_TO_SCAN);
+    return [...games.rapid, ...games.blitz];
 }
 
-async function scanGame(engine: string, game: CoachGame) {
-    const analysis = await analyse(engine, game.fens[0], game.moves);
-    const scores = scorePositions(game.fens, analysis, game.color);
+async function scanGame(engine: string, game: CoachGame, withLessons: boolean) {
+    const review = await reviewGame(engine, game);
+    await saveReview(review);
+    const scores = review.evals.map((e) => e.cp);
     const lessons = [];
-    for (const ply of findLessonPlies(game, scores)) {
+    for (const ply of withLessons ? findLessonPlies(game, scores) : []) {
         // The first pass is quick. Look longer before spending a lesson on it.
         const check = await judge(engine, game.fens[ply], game.moves[ply], game.color);
         if (isLessonMove(check.before, check.after)) lessons.push(newLesson(game, ply, today()));
     }
-    return { ahead: wasAhead(game, scores), lessons };
+    return { ahead: wasAhead(game, scores), lessons, report: buildReport(game, review) };
 }
 
 export const useCoach = create<CoachState>((set, get) => {
@@ -154,6 +165,20 @@ export const useCoach = create<CoachState>((set, get) => {
             }));
         },
 
+        async openReview(url, engine, onProgress) {
+            const saved = await readReview(url);
+            if (saved.deep) return saved;
+            const review = await deepen(engine, saved, onProgress);
+            await saveReview(review);
+            update((d) => {
+                const game = d.games[url];
+                if (!game?.report) return d;
+                const report = buildReport(game.report, review);
+                return { ...d, games: { ...d.games, [url]: { ...game, report } } };
+            });
+            return review;
+        },
+
         async findLessons(engine) {
             const { data, scan } = get();
             if (!data || scan) return;
@@ -161,7 +186,7 @@ export const useCoach = create<CoachState>((set, get) => {
 
             let queue: ChesscomGame[];
             try {
-                queue = (await getRapidGames(data.username)).filter((g) => !data.games[g.url]);
+                queue = (await getGames(data.username)).filter((g) => !data.games[g.url]?.report);
             } catch (e) {
                 logError(`Coach could not fetch games: ${e}`);
                 set({ scan: null, problem: "offline" });
@@ -177,8 +202,9 @@ export const useCoach = create<CoachState>((set, get) => {
                 for (let raw = queue.shift(); raw && !failed; raw = queue.shift()) {
                     const game = parseGame(raw, data!.username);
                     if (game) {
-                        const { ahead, lessons } = await scanGame(engine, game);
-                        update((d) => addGame(d, game, ahead, lessons));
+                        const rapid = raw.time_class === "rapid";
+                        const found = await scanGame(engine, game, rapid);
+                        update((d) => addGame(d, game, found.ahead, found.lessons, found.report));
                     }
                     done += 1;
                     set({ scan: { done, total } });

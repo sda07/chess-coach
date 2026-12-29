@@ -47,7 +47,7 @@
     "devUrl": "http://localhost:1420"
   },
   "productName": "Chess Coach",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "mainBinaryName": "chess-coach",
   "identifier": "io.github.sda07.chesscoach",
   "plugins": {

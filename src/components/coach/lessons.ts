@@ -8,6 +8,8 @@ import type { MoveAnalysis } from "@/bindings";
 import { uciNormalize } from "@/utils/chess";
 import { positionFromFen } from "@/utils/chessops";
 import { getWinChance, normalizeScore } from "@/utils/score";
+import type { Eval } from "./explain";
+import { openingName, type Report, reportSchema } from "./report";
 
 /** Centipawns, always from the learner's side. */
 const AHEAD = 300;
@@ -41,10 +43,13 @@ export const coachDataSchema = z.object({
             timeControl: z.string(),
             ahead: z.boolean(),
             won: z.boolean(),
+            /** Missing on games checked before version 1.1. */
+            report: reportSchema.optional(),
         }),
     ),
     lessons: z.array(lessonSchema),
 });
+export type GameRecord = CoachData["games"][string];
 export type CoachData = z.infer<typeof coachDataSchema>;
 
 export const chesscomGameSchema = z.object({
@@ -54,8 +59,8 @@ export const chesscomGameSchema = z.object({
     time_class: z.string(),
     end_time: z.number(),
     rules: z.string(),
-    white: z.object({ username: z.string(), result: z.string() }),
-    black: z.object({ username: z.string(), result: z.string() }),
+    white: z.object({ username: z.string(), result: z.string(), rating: z.number().optional() }),
+    black: z.object({ username: z.string(), result: z.string(), rating: z.number().optional() }),
 });
 export type ChesscomGame = z.infer<typeof chesscomGameSchema>;
 
@@ -65,6 +70,10 @@ export type CoachGame = {
     timeControl: string;
     color: Color;
     won: boolean;
+    result: "won" | "drawn" | "lost";
+    opponent: string;
+    opponentRating: number | null;
+    opening: string | null;
     /** One more position than there are moves. */
     fens: string[];
     moves: string[];
@@ -90,12 +99,18 @@ export function parseGame(game: ChesscomGame, username: string): CoachGame | nul
     }
 
     const color = game.white.username.toLowerCase() === username.toLowerCase() ? "white" : "black";
+    const opponent = game[color === "white" ? "black" : "white"];
+    const won = game[color].result === "win";
     return {
         url: game.url,
         endTime: game.end_time,
         timeControl: game.time_control,
         color,
-        won: game[color].result === "win",
+        won,
+        result: won ? "won" : opponent.result === "win" ? "lost" : "drawn",
+        opponent: opponent.username,
+        opponentRating: opponent.rating ?? null,
+        opening: openingName(parsed.headers.get("ECOUrl")),
         fens,
         moves,
     };
@@ -109,14 +124,25 @@ export function finishedScore(fen: string, color: Color): number | null {
     return outcome.winner === color ? 1000 : -1000;
 }
 
-export function scorePositions(fens: string[], analysis: MoveAnalysis[], color: Color): number[] {
+const LINE_LENGTH = 10;
+
+export function evaluate(fens: string[], analysis: MoveAnalysis[], color: Color): Eval[] {
     return fens.map((fen, i) => {
         const finished = finishedScore(fen, color);
-        if (finished !== null) return finished;
+        if (finished !== null) return { cp: finished, mate: null, line: [] };
         const best = analysis[i]?.best[0];
         if (!best) throw new Error("Stockfish returned no score");
-        return normalizeScore(best.score.value, color);
+        const { type, value } = best.score.value;
+        return {
+            cp: normalizeScore(best.score.value, color),
+            mate: type === "mate" ? (color === "white" ? value : -value) : null,
+            line: best.uciMoves.slice(0, LINE_LENGTH),
+        };
     });
+}
+
+export function scorePositions(fens: string[], analysis: MoveAnalysis[], color: Color): number[] {
+    return evaluate(fens, analysis, color).map((e) => e.cp);
 }
 
 export function winChanceLoss(before: number, after: number) {
@@ -172,6 +198,7 @@ export function addGame(
     game: CoachGame,
     ahead: boolean,
     lessons: Lesson[],
+    report?: Report,
 ): CoachData {
     return {
         ...data,
@@ -182,9 +209,13 @@ export function addGame(
                 timeControl: game.timeControl,
                 ahead,
                 won: game.won,
+                report,
             },
         },
-        lessons: [...data.lessons, ...lessons],
+        lessons: [
+            ...data.lessons,
+            ...lessons.filter((l) => !data.lessons.some((d) => d.id === l.id)),
+        ],
     };
 }
 
@@ -234,6 +265,8 @@ export type Verdict = {
     holds: boolean;
     /** Replies that are about as strong as the strongest, best first. */
     replies: string[];
+    /** Before and after the move, with the best play from each. */
+    evals: [Eval, Eval];
 };
 
 /** `analysis` covers the position before and after `move`. */
@@ -244,7 +277,9 @@ export function judgeMove(
     color: Color,
 ): Verdict {
     const after = playMove(fen, move);
-    const [scoreBefore, scoreAfter] = scorePositions([fen, after], analysis, color);
+    const [evalBefore, evalAfter] = evaluate([fen, after], analysis, color);
+    const scoreBefore = evalBefore.cp;
+    const scoreAfter = evalAfter.cp;
     const best = normalizeMove(fen, analysis[0].best[0].uciMoves[0]);
     const answers = finishedScore(after, color) === null ? analysis[1].best : [];
     const replies = answers
@@ -262,6 +297,7 @@ export function judgeMove(
             move === best ||
             (scoreAfter >= STILL_AHEAD && winChanceLoss(scoreBefore, scoreAfter) < 10),
         replies,
+        evals: [evalBefore, evalAfter],
     };
 }
 
