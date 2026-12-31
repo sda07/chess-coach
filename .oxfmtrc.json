@@ -3,6 +3,7 @@
   "ignorePatterns": [
     "public/**/*",
     "src-tauri/**/*",
+    ".claude/**/*",
     ".github/**/*",
     "src/bindings/generated.ts",
     "src/routeTree.gen.ts"
