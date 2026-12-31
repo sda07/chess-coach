@@ -15,7 +15,13 @@ export const GRADE_NAME: Record<Grade, string> = {
   inaccuracy: "Inaccuracy",
 };
 
-export function ExplanationText({ grade, idea, why, better, habit }: Explanation) {
+export function ExplanationText({
+  grade,
+  idea,
+  why,
+  better,
+  habit,
+}: Omit<Explanation, "better"> & { better?: string }) {
   return (
     <Stack gap="sm">
       <Group gap="xs">
@@ -27,7 +33,7 @@ export function ExplanationText({ grade, idea, why, better, habit }: Explanation
         </Text>
       </Group>
       <Labelled label="Why it is wrong">{why}</Labelled>
-      <Labelled label="Better">{better}</Labelled>
+      {better && <Labelled label="Better">{better}</Labelled>}
       <Labelled label="Next time">{habit}</Labelled>
     </Stack>
   );

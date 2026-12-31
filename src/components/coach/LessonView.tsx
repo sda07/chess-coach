@@ -1,28 +1,35 @@
 import { Alert, Button, Group, Loader, Stack, Text, Title } from "@mantine/core";
 import { error as logError } from "@tauri-apps/plugin-log";
 import dayjs from "dayjs";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import CoachBoard from "./CoachBoard";
-import { judge } from "./engine";
-import { explainMove, praiseMove } from "./explain";
+import { analyse, CONFIRM_NODES, judge } from "./engine";
+import { explainMove, type Explanation, moveText, praiseMove, walk } from "./explain";
 import { ExplanationText } from "./ExplanationText";
 import {
   finishedScore,
   isFinished,
   type Lesson,
+  normalizeMove,
   pawns,
   playMove,
   recordResult,
   sanOf,
   type Verdict,
 } from "./lessons";
+import { LINE_MOVES, passes } from "./line";
 import type { PlayOutResult } from "./referee";
 import { today, useCoach } from "./store";
 import { usePlayOut } from "./usePlayOut";
 
-type Step = "move" | "reply" | "answer" | "play";
-type Check = { verdict: Verdict; inGame: Verdict };
+type View =
+  | { kind: "turn"; note?: string }
+  | { kind: "thinking"; move?: string }
+  | { kind: "wrong"; move: string; verdict: Verdict; again: boolean }
+  | { kind: "end"; after: number }
+  | { kind: "play"; fen: string };
 
+/** One line from the position before the mistake: the learner moves, Stockfish answers. */
 function LessonView({
   lesson,
   engine,
@@ -37,81 +44,117 @@ function LessonView({
   next: (() => void) | null;
   leave: () => void;
 }) {
-  const { fen, color, played } = lesson;
+  const { color, played } = lesson;
   const finishLesson = useCoach((s) => s.finishLesson);
-  const [step, setStep] = useState<Step>("move");
-  const [choice, setChoice] = useState<string | null>(null);
-  const [guess, setGuess] = useState<string | null>(null);
-  const [check, setCheck] = useState<Check | "error" | null>(null);
-  const [start, setStart] = useState<{ fen: string; move: string } | null>(null);
+  /** Both sides' moves since the start of the line. */
+  const [moves, setMoves] = useState<string[]>([]);
+  const [view, setView] = useState<View>({ kind: "turn" });
+  const [hint, setHint] = useState<string | null>(null);
+  const [stopped, setStopped] = useState<(() => void) | null>(null);
+  const [lost, setLost] = useState<Explanation | null>(null);
+  const missed = useRef(false);
+  const retried = useRef(false);
 
-  const isMate = (position: string) => finishedScore(position, color) === 1000;
-  const verdict = check && check !== "error" ? check.verdict : null;
-  const failed = verdict !== null && !verdict.holds;
-  const game = usePlayOut(
-    start && !isMate(start.fen) ? start.fen : null,
-    { engine, color, elo },
-    (won) => {
-      if (!failed) finishLesson(lesson.id, won);
-    },
-  );
+  const fen = moves.reduce(playMove, lesson.fen);
+  const moveNumber = Math.floor(moves.length / 2) + 1;
+  const playStart = view.kind === "play" ? view.fen : null;
+  const game = usePlayOut(playStart, { engine, color, elo }, () => {});
 
-  async function checkMove(move: string) {
-    setCheck(null);
-    setStep("answer");
+  /** Saved at once, so closing the app does not undo it. */
+  function miss() {
+    if (missed.current) return;
+    missed.current = true;
+    finishLesson(lesson.id, false);
+  }
+
+  /** Runs an engine step, offering it again if Stockfish stops. */
+  async function withEngine(step: () => Promise<void>) {
+    setStopped(null);
     try {
-      const verdict = await judge(engine, fen, move, color);
-      const inGame = move === played ? verdict : await judge(engine, fen, played, color);
-      setCheck({ verdict, inGame });
-      // Saved now, so closing the app does not undo it.
-      if (!verdict.holds) finishLesson(lesson.id, false);
+      await step();
     } catch (e) {
-      logError(`Coach could not check the move: ${e}`);
-      setCheck("error");
+      logError(`Coach lost Stockfish during a lesson: ${e}`);
+      setView({ kind: "turn" });
+      setStopped(() => () => void withEngine(step));
     }
   }
 
-  function choose(move: string) {
-    setChoice(move);
-    if (finishedScore(playMove(fen, move), color) === null) setStep("reply");
-    else void checkMove(move);
+  async function bestMove() {
+    const [position] = await analyse(engine, fen, [], CONFIRM_NODES);
+    return normalizeMove(fen, position.best[0].uciMoves[0]);
   }
 
-  function playOn() {
-    if (!verdict || !choice) return;
-    const move = verdict.holds ? choice : verdict.best;
+  async function showHint(note: string | undefined) {
+    setView({ kind: "thinking" });
+    setHint((await bestMove()).slice(0, 2));
+    setView({ kind: "turn", note });
+  }
+
+  async function check(move: string, shown = false) {
+    setHint(null);
+    setView({ kind: "thinking", move });
+    const verdict = await judge(engine, fen, move, color);
+    if (shown || passes(fen, move, verdict)) {
+      accept(move, verdict, shown);
+    } else {
+      miss();
+      setView({ kind: "wrong", move, verdict, again: retried.current });
+      retried.current = true;
+    }
+  }
+
+  function accept(move: string, verdict: Verdict, shown: boolean) {
+    retried.current = false;
     const after = playMove(fen, move);
-    setStart({ fen: after, move });
-    setStep("play");
-    if (isMate(after) && !failed) finishLesson(lesson.id, true);
+    const reply = verdict.replies[0];
+    const last = moveNumber >= LINE_MOVES || finishedScore(after, color) !== null || !reply;
+    const line = last ? [...moves, move] : [...moves, move, reply];
+    setMoves(line);
+
+    if (!last && finishedScore(playMove(after, reply), color) === null) {
+      const praise =
+        !shown && move === verdict.best
+          ? praiseMove(fen, verdict.evals[0].line, verdict.before >= 200)
+          : null;
+      const also = verdict.replies[1];
+      const note = [
+        shown ? `The move was ${sanOf(fen, move)}.` : (praise ?? "Good."),
+        `Stockfish played ${sanOf(after, reply)}.`,
+        also ? `${sanOf(after, also)} was also possible.` : "",
+      ].join(" ");
+      setView({ kind: "turn", note });
+      return;
+    }
+
+    if (!missed.current) finishLesson(lesson.id, true);
+    setView({ kind: "end", after: verdict.after });
+    // What the real game move gave away is what there is to take from the lesson.
+    judge(engine, lesson.fen, played, color)
+      .then((real) => setLost(explain(lesson.fen, played, real)))
+      .catch((e) => logError(`Coach could not check the game move: ${e}`));
   }
 
-  const afterChoice = choice && step !== "move" ? playMove(fen, choice) : fen;
-  const lastPlayed = game.moves.at(-1);
-  const result = start && isMate(start.fen) ? ({ won: true, how: "mate" } as const) : game.result;
-  const boardFen = start ? (lastPlayed?.fenAfter ?? start.fen) : afterChoice;
+  const own = Math.ceil(moves.length / 2);
+  const busy = view.kind === "thinking";
+  const pending = view.kind === "thinking" || view.kind === "wrong" ? view.move : undefined;
+  const lastPlayed = view.kind === "play" ? game.moves.at(-1) : undefined;
+  const boardFen = lastPlayed?.fenAfter ?? (pending ? playMove(fen, pending) : fen);
   const myTurn = boardFen.split(" ")[1] === color[0];
-  const name = color === "white" ? "White" : "Black";
 
   let onMove: ((uci: string) => void) | undefined;
-  if (step === "move") onMove = choose;
-  if (step === "reply") {
-    onMove = (uci) => {
-      setGuess(uci);
-      void checkMove(choice!);
-    };
-  }
-  if (step === "play" && game.moves.length > 0 && myTurn && !result) onMove = game.move;
+  if (view.kind === "turn") onMove = (uci) => void withEngine(() => check(uci));
+  if (view.kind === "play" && game.moves.length > 0 && myTurn && !game.result) onMove = game.move;
 
   return (
     <Group align="flex-start" justify="center" gap="xl" wrap="nowrap" p="lg">
       <CoachBoard
         fen={boardFen}
         orientation={color}
-        lastMove={lastPlayed?.uci ?? start?.move ?? (step === "move" ? undefined : choice!)}
+        lastMove={lastPlayed?.uci ?? pending ?? moves.at(-1)}
+        circle={view.kind === "turn" ? (hint ?? undefined) : undefined}
         arrows={
-          step === "answer" && verdict?.replies[0]
-            ? [{ move: verdict.replies[0], brush: "red" }]
+          view.kind === "wrong" && view.verdict.replies[0]
+            ? [{ move: view.verdict.replies[0], brush: "red" }]
             : []
         }
         onMove={onMove}
@@ -121,68 +164,106 @@ function LessonView({
           From your game on {dayjs(lesson.gameDate).format("D MMMM")}
         </Text>
 
-        {step === "move" && (
+        {stopped && <EngineStopped retry={stopped} />}
+
+        {view.kind === "turn" && (
           <>
-            <Title order={2}>Choose your move</Title>
+            <Title order={2}>
+              Move {moveNumber} of {LINE_MOVES}
+            </Title>
             <Text>
-              You are {name} and winning. In the real game your next move let the lead slip. Find
-              one that keeps it.
+              {view.note ??
+                `You are ${color === "white" ? "White" : "Black"}. This is the position just before your mistake.`}
             </Text>
+            <Text>Look for checks and captures, yours and theirs, then play your move.</Text>
+            <Group grow>
+              <Button variant="default" onClick={() => void withEngine(() => showHint(view.note))}>
+                Hint
+              </Button>
+              <Button
+                variant="default"
+                onClick={() =>
+                  void withEngine(async () => {
+                    setView({ kind: "thinking" });
+                    const move = await bestMove();
+                    miss();
+                    await check(move, true);
+                  })
+                }
+              >
+                Show me
+              </Button>
+            </Group>
           </>
         )}
 
-        {step === "reply" && (
-          <>
-            <Title order={2}>Now find the danger</Title>
-            <Text>
-              You chose {sanOf(fen, choice!)}. Play your opponent’s most dangerous reply on the
-              board.
-            </Text>
-            <Button variant="default" onClick={() => setStep("move")}>
-              Change my move
-            </Button>
-          </>
-        )}
-
-        {step === "answer" && !check && (
+        {busy && (
           <Group gap="sm">
             <Loader size="sm" />
-            <Text>Checking {sanOf(fen, choice!)}</Text>
+            <Text>Stockfish is checking</Text>
           </Group>
         )}
 
-        {step === "answer" && check === "error" && (
-          <EngineStopped retry={() => void checkMove(choice!)} />
-        )}
-
-        {step === "answer" && check && check !== "error" && (
+        {view.kind === "wrong" && (
           <>
-            <Answer fen={fen} choice={choice!} guess={guess} played={played} {...check} />
-            <Button onClick={playOn}>
-              {check.verdict.holds ? "Play on" : `Play on from ${sanOf(fen, check.verdict.best)}`}
-            </Button>
+            <Wrong fen={fen} {...view} />
+            {view.again ? (
+              <Button onClick={() => void withEngine(() => check(view.verdict.best, true))}>
+                Show the move and go on
+              </Button>
+            ) : (
+              <Button onClick={() => setView({ kind: "turn" })}>Try again</Button>
+            )}
           </>
         )}
 
-        {step === "play" && result === "error" && <EngineStopped retry={game.retry} />}
-
-        {step === "play" && !result && (
+        {view.kind === "end" && (
           <>
-            <Title order={2}>Win it</Title>
+            <Title order={2}>{missed.current ? "Missed" : "Solved"}</Title>
             <Text>
-              Checkmate Stockfish, or stay 7 or more pawns ahead for eight moves. Falling below 1
-              pawn ahead ends the lesson.
+              {finishedScore(fen, color) === null
+                ? `The line stops after your ${own === 1 ? "move" : `${own} moves`}. You are at ${pawns(view.after)}.`
+                : view.after === 1000
+                  ? "Checkmate."
+                  : "The game is over."}
+            </Text>
+            <Text size="sm" c="dimmed">
+              {moveText(walk(lesson.fen, moves))}
+            </Text>
+            <Text>
+              <ReturnDate lesson={lesson} won={!missed.current} />
+            </Text>
+            {lost && (
+              <>
+                <Text fw={600}>In your game you played {sanOf(lesson.fen, played)}</Text>
+                <ExplanationText {...lost} />
+              </>
+            )}
+            {!missed.current && finishedScore(fen, color) === null && (
+              <Button variant="default" onClick={() => setView({ kind: "play", fen })}>
+                Play it out
+              </Button>
+            )}
+            {next && <Button onClick={next}>Next lesson</Button>}
+          </>
+        )}
+
+        {view.kind === "play" && game.result === "error" && <EngineStopped retry={game.retry} />}
+
+        {view.kind === "play" && !game.result && (
+          <>
+            <Title order={2}>Play it out</Title>
+            <Text>
+              Checkmate Stockfish, or stay 7 or more pawns ahead for eight moves. This does not
+              change your lesson result.
             </Text>
             <Text c="dimmed">{myTurn ? "Your move" : "Stockfish is thinking"}</Text>
           </>
         )}
 
-        {step === "play" && result && result !== "error" && (
+        {view.kind === "play" && game.result && game.result !== "error" && (
           <>
-            <Result result={result} />
-            <Text>
-              <ReturnDate lesson={lesson} failed={failed} won={result.won} />
-            </Text>
+            <Result result={game.result} />
             {next && <Button onClick={next}>Next lesson</Button>}
           </>
         )}
@@ -200,50 +281,30 @@ function explain(fen: string, move: string, { evals: [before, after] }: Verdict)
   return explainMove(fen, move, before, after, Number(fen.split(" ")[5]) <= 10);
 }
 
-function Answer({
+function Wrong({
   fen,
-  choice,
-  guess,
-  played,
+  move,
   verdict,
-  inGame,
-}: Check & { fen: string; choice: string; guess: string | null; played: string }) {
-  const after = playMove(fen, choice);
-  const change = ({ before, after }: Verdict) => `${pawns(before)} to ${pawns(after)}`;
-  const wrong = verdict.holds ? null : explain(fen, choice, verdict);
-  const real = choice === played ? null : explain(fen, played, inGame);
-  const praise =
-    choice === verdict.best ? praiseMove(fen, verdict.evals[0].line, verdict.before >= 200) : null;
+  again,
+}: {
+  fen: string;
+  move: string;
+  verdict: Verdict;
+  again: boolean;
+}) {
+  const explanation = explain(fen, move, verdict);
+  const reply = verdict.replies[0];
   return (
     <>
-      <Title order={2}>
-        {sanOf(fen, choice)} {verdict.holds ? "holds" : "lets it slip"}
-      </Title>
-      {verdict.holds ? (
-        <Text>
-          You stay ahead: {pawns(verdict.after)}. {praise}
-        </Text>
+      <Title order={2}>{sanOf(fen, move)} does not pass</Title>
+      {explanation ? (
+        // The better move stays hidden while there is still a try left.
+        <ExplanationText {...explanation} better={again ? explanation.better : undefined} />
       ) : (
         <Text>
-          Your lead goes from {change(verdict)}.
-          {choice === played && " It is what you played in the real game."}
+          {reply && `Your opponent answers ${sanOf(playMove(fen, move), reply)}. `}
+          You go from {pawns(verdict.before)} to {pawns(verdict.after)}.
         </Text>
-      )}
-      {wrong && <ExplanationText {...wrong} />}
-      {guess && verdict.replies.length > 0 && (
-        <Text>
-          {verdict.replies.includes(guess)
-            ? `You found your opponent’s best reply, ${sanOf(after, guess)}.`
-            : `Your opponent’s best reply is ${sanOf(after, verdict.replies[0])}, not ${sanOf(after, guess)}.`}
-        </Text>
-      )}
-      {real && (
-        <>
-          <Text fw={600}>
-            In the real game you played {sanOf(fen, played)} ({change(inGame)})
-          </Text>
-          <ExplanationText {...real} />
-        </>
       )}
     </>
   );
@@ -277,19 +338,18 @@ function Result({ result }: { result: PlayOutResult }) {
   );
 }
 
-function ReturnDate({ lesson, failed, won }: { lesson: Lesson; failed: boolean; won: boolean }) {
-  if (failed) return "Your first move did not hold, so this lesson returns tomorrow.";
+function ReturnDate({ lesson, won }: { lesson: Lesson; won: boolean }) {
   if (!won) return "This lesson returns tomorrow.";
   const updated = recordResult(lesson, won, today());
-  if (isFinished(updated)) return "That is two wins in a row. This lesson is finished.";
-  return `Win it again on ${dayjs(updated.due).format("D MMMM")} to finish it.`;
+  if (isFinished(updated)) return "That is two in a row. This lesson is finished.";
+  return `Solve it again on ${dayjs(updated.due).format("D MMMM")} to finish it.`;
 }
 
 function EngineStopped({ retry }: { retry: () => void }) {
   return (
     <Alert color="red" title="Stockfish stopped">
       <Stack align="flex-start" gap="sm">
-        <Text size="sm">Nothing was marked as failed.</Text>
+        <Text size="sm">Try that again.</Text>
         <Button size="xs" onClick={retry}>
           Try again
         </Button>

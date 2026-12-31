@@ -263,7 +263,7 @@ export type Verdict = {
     after: number;
     best: string;
     holds: boolean;
-    /** Replies that are about as strong as the strongest, best first. */
+    /** The best reply, then any other nearly as strong. */
     replies: string[];
     /** Before and after the move, with the best play from each. */
     evals: [Eval, Eval];
@@ -283,11 +283,8 @@ export function judgeMove(
     const best = normalizeMove(fen, analysis[0].best[0].uciMoves[0]);
     const answers = finishedScore(after, color) === null ? analysis[1].best : [];
     const replies = answers
-        .filter(
-            (a) =>
-                winChanceLoss(normalizeScore(a.score.value, color), scoreAfter) < 5 &&
-                a.uciMoves[0],
-        )
+        // Within 0.3 pawns of the opponent's best.
+        .filter((a) => normalizeScore(a.score.value, color) <= scoreAfter + 30 && a.uciMoves[0])
         .map((a) => normalizeMove(after, a.uciMoves[0]));
     return {
         before: scoreBefore,

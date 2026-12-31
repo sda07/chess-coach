@@ -1,6 +1,6 @@
 # Chess Coach
 
-En Croissant with one extra page. The coach fetches your finished rapid and blitz games from chess.com, and Stockfish checks every move. You get accuracy scores, the key moments of each game, and a plain-English reason for each mistake. The Progress tab shows your accuracy by phase, time control and opening. Winning positions you let slip become lessons that you replay against Stockfish until you win.
+En Croissant with one extra page. The coach fetches your finished rapid and blitz games from chess.com, and Stockfish checks every move. You get accuracy scores, the key moments of each game, and a plain-English reason for each mistake. The Progress tab shows your accuracy by phase, time control and opening. Winning positions you let slip become lessons: from just before the mistake you play four moves against Stockfish, with hints, one retry and the reason for each wrong move. You can then play the game out.
 
 The explanations are written by the app from the board and Stockfish’s lines. They work offline and use no AI service.
 

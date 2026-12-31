@@ -191,8 +191,8 @@ function LessonsTab({
   return (
     <Stack maw="26rem" gap="lg">
       <Text>
-        Each lesson is a position you were winning. Choose a better move, see why it works, then win
-        the game against Stockfish.
+        Each lesson starts just before a move that let your win slip. Play the next four moves
+        against Stockfish.
       </Text>
       <div>
         <Button size="lg" fullWidth onClick={start} disabled={!engine || due === 0}>
@@ -204,7 +204,7 @@ function LessonsTab({
       </div>
       <Group justify="space-between">
         <Text size="sm" id="coach-elo">
-          Stockfish’s rating
+          Stockfish’s rating in Play it out
         </Text>
         <NumberInput
           aria-labelledby="coach-elo"

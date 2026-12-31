@@ -1,5 +1,5 @@
 import { Box } from "@mantine/core";
-import { type Color, makeUci, parseSquare, parseUci } from "chessops";
+import { type Color, makeSquare, makeUci, parseSquare, parseUci } from "chessops";
 import { chessgroundDests, chessgroundMove } from "chessops/compat";
 import { useAtomValue } from "jotai";
 import { Chessground } from "@/chessground/Chessground";
@@ -15,12 +15,15 @@ function CoachBoard({
   orientation,
   lastMove,
   arrows = [],
+  circle,
   onMove,
 }: {
   fen: string;
   orientation: Color;
   lastMove?: string;
   arrows?: { move: string; brush: "red" | "green" }[];
+  /** A square to point out. */
+  circle?: string;
   /** Leave out to lock the board. */
   onMove?: (uci: string) => void;
 }) {
@@ -57,10 +60,13 @@ function CoachBoard({
         drawable={{
           enabled: true,
           visible: true,
-          autoShapes: arrows.map(({ move, brush }) => {
-            const [orig, dest] = squares(move);
-            return { orig, dest, brush };
-          }),
+          autoShapes: [
+            ...arrows.map(({ move, brush }) => {
+              const [orig, dest] = squares(move);
+              return { orig, dest, brush };
+            }),
+            ...(circle ? [{ orig: makeSquare(parseSquare(circle)!), brush: "green" }] : []),
+          ],
         }}
         movable={{
           free: false,

@@ -810,7 +810,7 @@ export function explainMove(
             habit = "king";
         } else if (squares >= 5) {
             idea = "Passive pieces";
-            why = `No piece is lost, but your pieces end up with less room than after ${bestSan}.`;
+            why = `No piece is lost, but your pieces end up with less room than after the best move.`;
         } else {
             idea = "Small slip";
             why = `${shift} ${answerText}`.trim();
